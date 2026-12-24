@@ -1,0 +1,12 @@
+node_modules/
+.work/
+.adb-check/
+.npm-cache/
+.smoke/
+node-compile-cache/
+coverage/
+**/__pycache__/
+*.pyc
+*.log
+.DS_Store
+Thumbs.db

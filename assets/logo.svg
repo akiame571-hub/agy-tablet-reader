@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128" fill="none">
+  <title>平板手写直读</title>
+  <rect x="13" y="12" width="84" height="104" rx="15" fill="#102744" stroke="#8DE6E3" stroke-width="3"/>
+  <rect x="21" y="20" width="68" height="82" rx="8" fill="#F6FCFF"/>
+  <path d="M49 109h12" stroke="#8DE6E3" stroke-width="4" stroke-linecap="round"/>
+  <path d="M64 43v-7H34l17 21-17 21h30v-7" stroke="#11417A" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="m69 87 4-17 30-42a6 6 0 0 1 9.8 7L83 77z" fill="#43DBBB" stroke="#102744" stroke-width="4" stroke-linejoin="round"/>
+  <path d="m74 69 10 7m13-39 10 7" stroke="#102744" stroke-width="4"/>
+</svg>

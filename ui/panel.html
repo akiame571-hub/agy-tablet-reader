@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>平板手写直读</title>
+  <!-- styles -->
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2 6M20 4v7h-7"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><path d="M3 7h4m4 0h10M3 17h10m4 0h4"/><circle cx="9" cy="7" r="2.5"/><circle cx="15" cy="17" r="2.5"/></symbol>
+    <symbol id="i-capture" viewBox="0 0 24 24"><path d="M3 9V5a2 2 0 0 1 2-2h4m6 0h4a2 2 0 0 1 2 2v4M3 15v4a2 2 0 0 0 2 2h4m6 0h4a2 2 0 0 0 2-2v-4"/><circle cx="12" cy="12" r="4"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2"/></symbol>
+    <symbol id="i-send" viewBox="0 0 24 24"><path d="m3 4 18 8-18 8 3-8zM6 12h15"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="m20 11-8 8a6 6 0 0 1-8.5-8.5l8-8a4 4 0 0 1 5.7 5.7l-8 8a2 2 0 0 1-2.8-2.8L14 6"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M6 6l1 15h10l1-15m-8-6v6m4-6v6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+  </svg>
+  <main>
+    <header>
+      <div class="brand"><!-- logo --><h1>平板手写直读</h1></div>
+      <div class="actions">
+        <button id="refresh" class="quiet"><svg><use href="#i-refresh"/></svg>刷新</button>
+        <button id="settings" class="quiet" aria-controls="preferences" aria-expanded="false"><svg><use href="#i-settings"/></svg>设置</button>
+      </div>
+      <div id="status" role="status">正在连接…</div>
+    </header>
+
+    <div class="capture-row">
+      <button id="capture" class="primary" disabled>
+        <svg><use href="#i-capture"/></svg><span>抓取当前平板</span>
+      </button>
+    </div>
+    <section class="viewer" aria-label="页面预览">
+      <div id="paper">
+        <div id="empty">
+          <svg class="illustration" viewBox="0 0 116 108" aria-hidden="true">
+            <g transform="rotate(-9 55 53)">
+              <rect x="23" y="11" width="65" height="85" rx="8"/>
+              <path d="M34 30h35M34 42h25M34 76h32" opacity=".35"/>
+              <path class="ink" d="M33 64c12-15 14-14 11-6s4 5 10 0 4 6 11 2"/>
+            </g>
+            <path class="pen" d="m73 72 4-15 24-29q5-4 9 3l-25 33zM77 57l8 7M96 34l9 7"/>
+          </svg>
+          <strong id="empty-title">等待抓取手写页</strong>
+          <span id="empty-hint">每翻一页，抓取一次</span>
+        </div>
+        <img id="image" alt="当前手写页预览" hidden>
+        <canvas id="canvas" role="img" aria-label="当前手写页预览" hidden></canvas>
+      </div>
+      <div id="details" hidden>
+        <span id="metadata"></span>
+        <button id="remove" class="quiet danger"><svg><use href="#i-trash"/></svg>删除此页</button>
+      </div>
+    </section>
+
+    <section class="queue" aria-label="页面队列">
+      <div class="line">
+        <h2>页面队列 <span id="count">0</span></h2>
+        <button id="clear" class="quiet danger" disabled>清空队列</button>
+      </div>
+      <div id="pages" aria-label="选择页面"></div>
+    </section>
+
+    <footer>
+      <div id="context" hidden>
+        <button id="attach" class="secondary"><svg><use href="#i-clip"/></svg>附到下一条消息</button>
+        <button id="detach" class="quiet">清空已附</button>
+      </div>
+      <div id="chat" hidden>
+        <select id="preset" aria-label="发送要求">
+          <option>批改步骤（指出第一处错误）</option>
+          <option>转写为 LaTeX</option>
+          <option>结合上下文继续核对</option>
+        </select>
+        <button id="send" class="primary"><svg><use href="#i-send"/></svg>发送批改</button>
+      </div>
+      <div class="line">
+        <span id="attachment"></span>
+        <button id="copy" class="quiet" disabled><svg><use href="#i-copy"/></svg>复制路径</button>
+      </div>
+      <textarea id="paths" readonly hidden aria-label="请手动复制原图路径"></textarea>
+    </footer>
+  </main>
+
+  <form id="preferences" hidden aria-label="平板设置">
+    <div class="line">
+      <h2>抓取设置</h2>
+      <button id="close" type="button" class="quiet" aria-label="关闭设置"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <label>默认来源
+      <select id="default_source">
+        <option value="auto">自动（RustDesk 优先）</option>
+        <option value="adb">ADB</option>
+        <option value="rustdesk">RustDesk</option>
+        <option value="inbox">截图收件箱</option>
+      </select>
+    </label>
+    <div class="line">
+      <h3>mDNS 发现的设备</h3>
+      <button id="scan" type="button" class="quiet"><svg><use href="#i-refresh"/></svg>扫描</button>
+    </div>
+    <div id="devices"></div>
+    <label>ADB 连接地址<input id="adb_endpoint" placeholder="192.0.2.20:5555" spellcheck="false"></label>
+    <label>mDNS 服务名<input id="adb_mdns_service" maxlength="128" placeholder="adb-TABLET001" spellcheck="false"></label>
+    <label>硬件序列号<input id="adb_hardware_serial" maxlength="128" placeholder="TABLET001" spellcheck="false"></label>
+    <label>固定传输序列号<input id="adb_serial" placeholder="留空可自动切换地址" spellcheck="false"></label>
+    <div class="checks">
+      <label><input type="checkbox" id="auto_trim_black_bars">自动裁除黑边</label>
+      <label><input type="checkbox" id="enhance_contrast">增强对比度</label>
+      <label><input type="checkbox" id="auto_restore_minimized">允许临时恢复最小化的 RustDesk 窗口</label>
+    </div>
+    <button class="primary" id="save" type="submit">保存设置</button>
+  </form>
+  <div id="notice" role="status" aria-live="polite" hidden></div>
+  <!-- app -->
+</body>
+</html>
