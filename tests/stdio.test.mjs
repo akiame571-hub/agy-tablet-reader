@@ -21,11 +21,15 @@ describe("bundled MCP server over stdio", () => {
       command: process.execPath,
       args: [resolve("dist/server.mjs"), "--data-dir", dir],
       cwd: dir,
-      env: { TABLET_READER_PYTHON: process.env.TABLET_READER_PYTHON || "" },
+      env: {
+        TABLET_READER_PYTHON: process.env.TABLET_READER_PYTHON || "python",
+        TABLET_READER_ADB: join(dir, "missing", "adb.exe"),
+        TABLET_READER_INBOX_DIR: inbox,
+      },
       stderr: "pipe",
     });
     transport.stderr.on("data", chunk => errors.push(chunk.toString()));
-    client = new Client({ name: "tablet-reader-test", version: "1.1.0" });
+    client = new Client({ name: "tablet-reader-test", version: "1.1.1" });
     client.onerror = error => errors.push(error.message);
     await client.connect(transport);
   }
@@ -59,7 +63,7 @@ describe("bundled MCP server over stdio", () => {
   });
 
   it("keeps all five tablet tools and marks all six panel actions app-only", async () => {
-    expect(client.getServerVersion()).toEqual({ name: "tablet_reader", version: "1.1.0" });
+    expect(client.getServerVersion()).toEqual({ name: "tablet_reader", version: "1.1.1" });
     const { tools } = await client.listTools();
     expect(tools.filter(tool => tool.name.startsWith("tablet_")).map(tool => tool.name).sort()).toEqual([
       "tablet_capture", "tablet_cleanup", "tablet_configure", "tablet_session", "tablet_status",
@@ -83,6 +87,19 @@ describe("bundled MCP server over stdio", () => {
     expect(capture.inputSchema.properties.crop.properties.left.minimum).toBe(0);
   });
 
+  it("exposes only the same twelve mutable settings to the model and panel", async () => {
+    const { tools } = await client.listTools();
+    for (const name of ["tablet_configure", "app_configure"]) {
+      const { inputSchema } = tools.find(tool => tool.name === name);
+      expect(inputSchema.additionalProperties).toBe(false);
+      expect(Object.keys(inputSchema.properties).sort()).toEqual([
+        "adb_endpoint", "adb_hardware_serial", "adb_mdns_service", "adb_serial",
+        "auto_restore_minimized", "auto_trim_black_bars", "crops", "default_source",
+        "enhance_contrast", "retention_count", "rustdesk_pinned_hwnd", "rustdesk_title_filter",
+      ]);
+    }
+  });
+
   it("opens a lightweight sidebar and reads the self-contained MCP App resource", async () => {
     const uri = "ui://tablet-reader/panel.html";
     const meta = { ui: { prefersBorder: false } };
@@ -99,9 +116,8 @@ describe("bundled MCP server over stdio", () => {
     expect(await call("open_tablet_reader")).toEqual({ session_name: "sidebar", page_count: 0 });
   });
 
-  it("rejects executable and inbox overrides, invalid identities and path traversal from the panel", async () => {
+  it("rejects invalid identities and path traversal from the panel", async () => {
     for (const args of [
-      { adb_path: "adb.exe" }, { python_path: "python.exe" }, { inbox_dir: ".." },
       { adb_mdns_service: "x".repeat(129) }, { adb_hardware_serial: "bad;id" },
     ]) {
       const response = await client.callTool({ name: "app_configure", arguments: args });
@@ -126,21 +142,44 @@ describe("bundled MCP server over stdio", () => {
     expect(existsSync(join(dir, "config.json"))).toBe(false);
     expect((await call("tablet_configure")).config).toMatchObject({
       default_source: "auto", retention_count: 50, auto_restore_minimized: false,
-      auto_trim_black_bars: true, enhance_contrast: false,
+      auto_trim_black_bars: true, enhance_contrast: false, inbox_dir: inbox,
     });
+  });
+
+  it.each(["tablet_configure", "app_configure"])("%s rejects host paths without changing config.json", async name => {
+    const file = join(dir, "config.json");
+    const before = JSON.stringify({ python_path: "python", adb_path: join(dir, "adb.exe"), inbox_dir: inbox });
+    await writeFile(file, before, { flag: "wx" });
+    try {
+      for (const key of ["python_path", "adb_path", "inbox_dir"]) {
+        for (const args of [{ [key]: join(dir, "other") }, { [key]: null, retention_count: 99 }]) {
+          const response = await client.callTool({ name, arguments: args });
+          expect(response.isError, key).toBe(true);
+          expect(await readFile(file, "utf8")).toBe(before);
+        }
+      }
+    } finally {
+      await rm(file, { force: true });
+    }
   });
 
   it("persists partial configuration and returns live status after restart", async () => {
     const full = { left: 0, top: 0, right: 1, bottom: 1 };
     await call("tablet_configure", {
-      inbox_dir: inbox, retention_count: 1, default_source: "inbox",
-      adb_path: join(dir, "missing-adb.exe"), crops: { adb: full },
+      retention_count: 1, default_source: "inbox", crops: { adb: full },
     });
-    await call("tablet_configure", { crops: { rustdesk: full } });
+    const { config } = await call("tablet_configure", { crops: { rustdesk: full } });
+    expect(config).toMatchObject({
+      inbox_dir: inbox, adb_path: join(dir, "missing", "adb.exe"),
+      python_path: process.env.TABLET_READER_PYTHON || "python",
+    });
+    expect(JSON.parse(await readFile(join(dir, "config.json"), "utf8"))).toEqual({
+      retention_count: 1, default_source: "inbox", crops: { rustdesk: full, adb: full },
+    });
     await client.close();
     await connect();
     const status = await call("tablet_status");
-    expect(status.config).toMatchObject({ inbox_dir: inbox, crops: { rustdesk: full, adb: full } });
+    expect(status.config).toEqual(config);
     expect(status.rustdesk_windows).toBeInstanceOf(Array);
     expect(status.adb.devices).toBeInstanceOf(Array);
     expect(status.inbox.newest.source_file).toBe(join(inbox, "线代.png"));
@@ -207,19 +246,27 @@ describe("bundled MCP server over stdio", () => {
     const page = await call("tablet_capture", { page_session: "单页" });
     expect(await call("tablet_session", { action: "clear", session_name: "单页" })).toMatchObject({ cleared_pages: 1 });
     expect(existsSync(page.image_path)).toBe(true);
-    await call("tablet_configure", { inbox_dir: join(dir, "empty") });
-    const response = await client.callTool({ name: "tablet_capture", arguments: { source: "inbox" } });
-    expect(response.isError).toBe(true);
-    expect(response.structuredContent.code).toBe("inbox_empty");
+    const file = join(dir, "config.json");
+    const before = await readFile(file, "utf8");
+    try {
+      await writeFile(file, JSON.stringify({ ...JSON.parse(before), inbox_dir: join(dir, "empty") }));
+      const response = await client.callTool({ name: "tablet_capture", arguments: { source: "inbox" } });
+      expect(response.isError).toBe(true);
+      expect(response.structuredContent.code).toBe("inbox_empty");
+    } finally {
+      await writeFile(file, before);
+    }
     expect((await call("tablet_cleanup", { keep_latest: 0 })).deleted).toBe(1);
   }, 30_000);
 
   it("captures the full PNG with a single bounded preview and reopens it by id", async () => {
-    await call("tablet_configure", { inbox_dir: inbox });
     const { config } = await panel("app_configure", {
       adb_endpoint: "192.0.2.10:5555", adb_mdns_service: "adb-X", adb_hardware_serial: "X",
     });
     expect(config.adb_mdns_service).toBe("adb-X");
+    expect(config.inbox_dir).toBe(inbox);
+    const stored = JSON.parse(await readFile(join(dir, "config.json"), "utf8"));
+    for (const key of ["python_path", "adb_path", "inbox_dir"]) expect(stored).not.toHaveProperty(key);
     const first = await panel("app_capture");
     expect(first).toMatchObject({ page_session: "sidebar", page_index: 1, width: 40, height: 20 });
     expect(first.capture_id).toMatch(/^cap_\d{8}_\d{6}_[a-f0-9]+$/);

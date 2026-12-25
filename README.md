@@ -50,17 +50,29 @@ python -m pip install pillow numpy pywin32
 python -c "import PIL, numpy, win32gui; print('OK')"
 ```
 
-插件按以下顺序选择解释器，优先使用排在前面的非空值。
+### 仅限本机用户设置的路径（v1.1.1）
 
-1. `tablet_configure` 保存的 `python_path`。例如，让助手调用 `tablet_configure({ python_path: "C:\\Python312\\python.exe" })`。传 `null` 可取消指定。
-2. 启动 Antigravity 时的环境变量 `TABLET_READER_PYTHON`。可在 Windows 用户环境变量中设置，也可用下方命令保存，然后完全退出并重新启动 Antigravity。
-3. `PATH` 中的 `python`。用 `python -c "import sys; print(sys.executable)"` 查看当前解释器的完整路径。
+**Python 解释器、ADB 可执行文件和截图收件箱目录只能由你在宿主机上设置。** 模型、侧边栏和 MCP 工具可以查看当前生效的路径，不能修改或清除这三项。请直接编辑本机的 `${PLUGIN_DATA}/config.json`，或设置启动 Antigravity 时使用的环境变量。
+
+| 本机配置字段 | 对应环境变量 | 两者均未设置时 |
+| --- | --- | --- |
+| `python_path` | `TABLET_READER_PYTHON` | 使用 `PATH` 中的 `python` |
+| `adb_path` | `TABLET_READER_ADB` | 在 `PATH` 和常用安装目录中查找 `adb.exe` |
+| `inbox_dir` | `TABLET_READER_INBOX_DIR` | 使用 `${PLUGIN_DATA}/inbox` |
+
+每项优先读取本机配置文件。字段缺失或为 `null` 时才读取对应环境变量。环境变量会去除首尾空白，空值和含空字符（NUL）的值会被忽略。保存设备或截图设置时，环境变量中的路径不会写入文件。**从旧版升级时**，请先核对文件中已有的三项路径。若希望改用环境变量，请手动删除对应字段或改为 `null`。
+
+例如，在 PowerShell 中保存用户环境变量。请按需选择命令，替换为自己的实际路径，然后完全退出并重新启动 Antigravity。
 
 ```powershell
 [Environment]::SetEnvironmentVariable("TABLET_READER_PYTHON", "C:\Python312\python.exe", "User")
+[Environment]::SetEnvironmentVariable("TABLET_READER_ADB", "C:\Android\platform-tools\adb.exe", "User")
+[Environment]::SetEnvironmentVariable("TABLET_READER_INBOX_DIR", "D:\Tablet\Inbox", "User")
 ```
 
-请将示例路径换成自己的 `python.exe`。如果电脑上装了多个 Python，或依赖只安装在用户目录中，用下面一行模拟截图助手的启动方式。若导入失败，可在虚拟环境里安装依赖，将 `python_path` 指向该环境的 `Scripts\python.exe`。
+解释器只接受 `python`、`python3`、`py`，以及文件名为 `python.exe`、`py.exe` 或带数字版本号（如 `python3.12.exe`）的解释器。ADB 文件名必须是 `adb.exe`。用 `python -c "import sys; print(sys.executable)"` 查看当前解释器的完整路径。
+
+如果电脑上装了多个 Python，或依赖只安装在用户目录中，用下面一行模拟截图助手的启动方式。若导入失败，可在虚拟环境里安装依赖，再在本机指定该环境的 `Scripts\python.exe`。
 
 ```powershell
 python -E -s -c "import PIL, numpy, win32gui; print('OK')"
@@ -76,7 +88,7 @@ python -E -s -c "import PIL, numpy, win32gui; print('OK')"
 & { $zip = Join-Path $env:TEMP ("platform-tools-" + [guid]::NewGuid() + ".zip"); try { Invoke-WebRequest -UseBasicParsing -Uri "https://dl.google.com/android/repository/platform-tools-latest-windows.zip" -OutFile $zip -ErrorAction Stop; Expand-Archive -LiteralPath $zip -DestinationPath "C:\" -ErrorAction Stop; & "C:\platform-tools\adb.exe" version } finally { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue } }
 ```
 
-如果使用其他安装目录，请让助手调用 `tablet_configure({ adb_path: "C:\\Android\\platform-tools\\adb.exe" })`，并在下文命令中替换对应路径。已加入 `PATH` 时，可直接使用 `adb`。
+如果使用其他安装目录，请在本机将 `TABLET_READER_ADB` 或配置文件中的 `adb_path` 指向该目录的 `adb.exe`，并在下文命令中替换对应路径。已加入 `PATH` 时，可直接使用 `adb`。
 
 ## 连接平板，四种方式选一种
 
@@ -177,8 +189,8 @@ C:\platform-tools\adb.exe devices -l
 
 ### 方案四 · 截图收件箱（inbox）
 
-1. 让助手调用 `tablet_configure({})` 查看 `inbox_dir`。默认位置是 `${PLUGIN_DATA}/inbox`，首次使用可自行创建该目录，也可让助手将 `inbox_dir` 设为已有的同步文件夹。
-2. 将平板截图保存或同步到该目录。支持 PNG、JPG、JPEG 和 WebP。确认同步完成后，在侧边栏选择「截图收件箱」并保存。
+1. 通过 `tablet_status({})` 查看 `inbox.directory`。默认位置是 `${PLUGIN_DATA}/inbox`，首次使用可自行创建该目录。要使用已有的同步文件夹，请在本机设置 `TABLET_READER_INBOX_DIR` 或直接编辑配置文件中的 `inbox_dir`。
+2. 将平板截图保存或同步到该目录。支持 PNG、JPG、JPEG 和 WebP。请选择真实目录，插件会拒绝符号链接目录并跳过符号链接文件。确认同步完成后，在侧边栏选择「截图收件箱」并保存。
 3. 点「抓取当前平板」。插件按**文件修改时间**选最新一张，显示原图距抓取时的秒数。每翻一页先保存新截图，再点击抓取。原文件时间和年龄会随页面路径一起交给助手。
 
 ## 侧边栏与多页推导
@@ -201,7 +213,7 @@ C:\platform-tools\adb.exe devices -l
 | `open_tablet_reader({})` | 打开平板手写直读侧边栏。 |
 | `tablet_capture` | 抓一页。可传 `source`、`crop`、`page_session` 和 `label`，成功后读取返回的 `image_path`。 |
 | `tablet_status({})` | 查看 ADB 设备、mDNS 服务、RustDesk 窗口、收件箱和截图统计。 |
-| `tablet_configure` | 空参数查看设置，传入要修改的字段即可保存。可用 `null` 取消固定设备、路径或单个裁剪区域。 |
+| `tablet_configure` | 空参数查看设置。仅可保存设备和截图设置，可用 `null` 取消固定窗口、设备或单个裁剪区域。可执行文件路径和收件箱目录只读。 |
 | `tablet_session` | `list` 列出会话，`get` 按名称读队列，`remove_page` 按 `capture_id` 移除单页，`clear` 清空指定会话。 |
 | `tablet_cleanup` | 用 `keep_latest` 指定保留数。`clear_sessions: true` 会先清空所有会话。 |
 
@@ -230,7 +242,7 @@ C:\platform-tools\adb.exe mdns services
 
 | 报错 | 排查与处理 |
 | --- | --- |
-| `adb_not_found` | 检查 `adb.exe version` 能否运行，核对 `tablet_status` 中的 `adb.path`。用 `tablet_configure` 修正 `adb_path`，或传 `null` 恢复自动查找。 |
+| `adb_not_found` | 检查 `adb.exe version` 能否运行，核对 `tablet_status` 中的 `adb.path`。在本机修正配置文件中的 `adb_path` 或环境变量 `TABLET_READER_ADB`，清除两处设置可恢复自动查找。 |
 | `adb_unreachable` | 核对热点或虚拟网络、当前 IP 和连接端口。运行 `adb connect <ip>:<connect-port>`，再检查设备是否为 `device`。 |
 | `adb_unauthorized` | 解锁平板并允许这台电脑调试。无线调试可在已配对设备中移除旧记录，再按 1B 配对。 |
 | `adb_offline` | 确认平板仍连在同一网络。重新开关无线调试，查新端口，再连接和刷新。 |
@@ -238,8 +250,8 @@ C:\platform-tools\adb.exe mdns services
 | `adb_identity_mismatch` | 检查热点是否重新分配了 IP，对照平板实际序列号和 `adb_hardware_serial`。换设备后更新绑定。 |
 | `rustdesk_minimized` | 手动恢复远程会话窗口，或开启 `auto_restore_minimized` 后重试。 |
 | `rustdesk_black_frame` | 查看电脑端能否正常显示画面，检查 Android 屏幕共享授权，再尝试关闭 GPU 硬件加速并重连。 |
-| `python_start_failed` | 用 `Get-Command python` 检查路径。修正 `python_path` 或 `TABLET_READER_PYTHON`，重新启动 Antigravity 后再做 Python 导入自检。 |
-| `inbox_empty` | 核对 `inbox_dir`、文件格式和同步进度，将新截图放在收件箱目录的第一层。 |
+| `python_start_failed` | 用 `Get-Command python` 检查路径。在本机修正配置文件中的 `python_path` 或环境变量 `TABLET_READER_PYTHON`，重启 Antigravity 后再做 Python 导入自检。 |
+| `inbox_empty` | 核对本机配置文件中的 `inbox_dir` 或环境变量 `TABLET_READER_INBOX_DIR`、文件格式和同步进度。将截图文件直接放在收件箱目录的第一层，避免使用符号链接。 |
 
 ### 运行完整本地测试
 

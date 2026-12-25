@@ -1,6 +1,6 @@
 {
   "name": "tablet-reader",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "在 Antigravity 侧边栏通过 ADB、RustDesk 或截图收件箱抓取、预览和批改平板手写页。",
   "license": "MIT",
   "author": "akiame571-hub",

@@ -4,13 +4,13 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { registerAppResource, RESOURCE_MIME_TYPE } from "@modelcontextprotocol/ext-apps/server";
 import { z } from "zod";
-import { captureId, captureSchema, configSchema, configure, dataDirectory, sessionSchema } from "./config.mjs";
+import { captureId, captureSchema, configure, dataDirectory, mutableConfigSchema, sessionSchema } from "./config.mjs";
 import { captureWithPolicy, runHelper } from "./capture-runner.mjs";
 import { capturePath, captureStats, cleanup, commitCapture, manageSessions, resolveCapturePath } from "./sessions.mjs";
 
 const dir = dataDirectory();
 await mkdir(join(dir, "captures"), { recursive: true });
-const server = new McpServer({ name: "tablet_reader", version: "1.1.0" });
+const server = new McpServer({ name: "tablet_reader", version: "1.1.1" });
 const APP_URI = "ui://tablet-reader/panel.html";
 const panelMeta = { ui: { prefersBorder: false } };
 const sidebar = "sidebar";
@@ -92,8 +92,8 @@ async function clean({ keep_latest, clear_sessions }) {
   return summary.failures.length ? { ...summary, ok: false, code: "cleanup_incomplete" } : summary;
 }
 
-register("tablet_configure", "查看或更新设置。无参数时查看，可用 null 取消固定窗口、设备、路径或单个裁剪区域。",
-  configSchema, async patch => result({ config: await configure(dir, patch) }));
+register("tablet_configure", "无参数时查看当前设置。仅可更新安全的设备和截图设置。可执行文件路径和收件箱目录由宿主设置，工具只读。",
+  mutableConfigSchema, async patch => result({ config: await configure(dir, patch) }));
 
 register("tablet_status", "查看 RustDesk 窗口、ADB 设备和 mDNS 服务、收件箱、配置和截图统计。",
   z.strictObject({}), async () => result(await status()));
@@ -145,11 +145,8 @@ registerPanel("app_preview", "按截图编号读取预览。", z.strictObject({ 
   return runHelper({ action: "preview", image_path, config: await configure(dir) });
 });
 
-registerPanel("app_configure", "更新面板设置。", configSchema.pick({
-  default_source: true, adb_endpoint: true, adb_mdns_service: true, adb_hardware_serial: true, adb_serial: true,
-  rustdesk_title_filter: true, rustdesk_pinned_hwnd: true, auto_restore_minimized: true,
-  auto_trim_black_bars: true, enhance_contrast: true, retention_count: true, crops: true,
-}), async patch => ({ config: await configure(dir, patch) }));
+registerPanel("app_configure", "更新面板的设备和截图设置。", mutableConfigSchema,
+  async patch => ({ config: await configure(dir, patch) }));
 
 registerPanel("app_session", "查看队列、移除一页或清空队列。", sessionSchema, async args => {
   const session_name = args.session_name ?? sidebar;

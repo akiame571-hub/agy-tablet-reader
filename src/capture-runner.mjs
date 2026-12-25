@@ -1,9 +1,19 @@
 import { spawn } from "node:child_process";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { environmentPath } from "./config.mjs";
 
 const helperPath = fileURLToPath(new URL("../scripts/capture_helper.py", import.meta.url));
 const timeoutMs = 25_000;
+const pythonExe = /^(?:python(?:\d+(?:\.\d+)*)?|py)\.exe$/i;
+
+function pythonStartFailed(reason) {
+  return {
+    ok: false, code: "python_start_failed",
+    message: "无法启动 Python。请在本机直接编辑 ${PLUGIN_DATA}/config.json 中的 python_path，" +
+      "或设置环境变量 TABLET_READER_PYTHON，或确认 PATH 中能找到 python。原因：" + reason,
+  };
+}
 
 function stopTree(child) {
   if (!child.pid) return;
@@ -23,8 +33,12 @@ function stopTree(child) {
   killer.once("close", code => { if (code !== 0) child.kill(); });
 }
 
-export function runHelper(command, timeout = timeoutMs) {
-  const pythonPath = command.config?.python_path || process.env.TABLET_READER_PYTHON || "python";
+export async function runHelper(command, timeout = timeoutMs) {
+  const pythonPath = command.config?.python_path ?? environmentPath(process.env.TABLET_READER_PYTHON) ?? "python";
+  const executable = typeof pythonPath === "string" && !pythonPath.includes("\0") ? basename(pythonPath) : "";
+  if (!["python", "python3", "py"].includes(executable) && !pythonExe.test(executable)) {
+    return pythonStartFailed("仅支持 python、python3、py、python.exe、带版本号的 python.exe 或 py.exe。");
+  }
   // Include Python startup in the ADB budget and reserve time for the PNG and JSON.
   const deadline_ms = Date.now() + timeout - 750;
   return new Promise((resolve, reject) => {
@@ -48,12 +62,7 @@ export function runHelper(command, timeout = timeoutMs) {
     child.stderr.setEncoding("utf8").on("data", chunk => { stderr = (stderr + chunk).slice(-2000); });
     child.once("error", error => {
       clearTimeout(timer);
-      resolve({
-        ok: false,
-        code: "python_start_failed",
-        message: '无法启动 Python。请用 tablet_configure({ python_path: "..." }) 指定解释器完整路径，' +
-          "或设置 TABLET_READER_PYTHON 环境变量，或确保 PATH 中可以找到 python。原因：" + error.message,
-      });
+      resolve(pythonStartFailed(error.message));
     });
     // A missing interpreter or abrupt exit can close the input pipe before the write finishes.
     child.stdin.on("error", error => { stderr ||= error.message; });
@@ -108,7 +117,7 @@ export async function captureWithPolicy(config, options, output_path, run = runH
   if (desktop.code === "no_rustdesk_window") {
     return {
       ok: false, code: "no_live_source", rustdesk: desktop, adb,
-      message: "请打开 RustDesk 平板会话，或在 tablet_configure 配置并授权无线 ADB。已有截图可显式选择 inbox。",
+      message: "请打开 RustDesk 平板会话，或在平板上授权无线 ADB 并在设置中填写连接地址。已有截图可显式选择 inbox。",
     };
   }
   return { ...desktop, adb };

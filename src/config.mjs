@@ -55,20 +55,24 @@ export const sessionSchema = z.strictObject({
   capture_id: captureId.optional(),
 });
 
-export const configSchema = z.strictObject({
+export const mutableConfigSchema = z.strictObject({
   default_source: source.optional(),
   rustdesk_title_filter: name.nullish(),
   rustdesk_pinned_hwnd: hwnd.nullish(),
-  adb_path: pathValue.nullish(),
   adb_endpoint: z.string().refine(validEndpoint, "Expected a DNS name or IPv4 address and port 1–65535").nullish(),
   adb_serial: serial.nullish(),
   adb_mdns_service: identity.nullish(),
   adb_hardware_serial: identity.nullish(),
-  python_path: pathValue.nullish(),
-  inbox_dir: pathValue.nullish(),
   ...processing,
   retention_count: z.int().positive().optional(),
   crops: z.strictObject({ rustdesk: cropRect.nullish(), adb: cropRect.nullish() }).optional(),
+});
+
+// Only the host's config.json may supply these additional fields.
+export const configSchema = mutableConfigSchema.extend({
+  python_path: pathValue.nullish(),
+  adb_path: pathValue.nullish(),
+  inbox_dir: pathValue.nullish(),
 });
 
 export async function readJson(file, fallback) {
@@ -132,42 +136,54 @@ export async function withStateLock(dir, operation) {
   }
 }
 
-async function readConfig(dir) {
-  const file = join(dir, "config.json");
-  const previous = configSchema.parse(await readJson(file, {}));
-  const config = configSchema.parse({
+async function readStoredConfig(dir) {
+  const raw = await readJson(join(dir, "config.json"), {});
+  return { raw, parsed: configSchema.parse(raw) };
+}
+
+export function environmentPath(value) {
+  return pathValue.safeParse(value).data ?? null;
+}
+
+function effectiveConfig(dir, stored, env) {
+  return {
     default_source: "auto",
     rustdesk_title_filter: null,
     rustdesk_pinned_hwnd: null,
-    adb_path: null,
     adb_endpoint: null,
     adb_serial: null,
     adb_mdns_service: null,
     adb_hardware_serial: null,
-    python_path: null,
-    inbox_dir: join(dir, "inbox"),
     auto_restore_minimized: false,
     auto_trim_black_bars: true,
     enhance_contrast: false,
     retention_count: 50,
-    ...previous,
-    crops: previous.crops ?? {},
-  });
-  config.inbox_dir ??= join(dir, "inbox");
-  return config;
+    ...stored,
+    crops: stored.crops ?? {},
+    python_path: stored.python_path ?? environmentPath(env.TABLET_READER_PYTHON),
+    adb_path: stored.adb_path ?? environmentPath(env.TABLET_READER_ADB),
+    inbox_dir: stored.inbox_dir ?? environmentPath(env.TABLET_READER_INBOX_DIR) ?? join(dir, "inbox"),
+  };
+}
+
+export async function readConfig(dir, env = process.env) {
+  const { parsed } = await readStoredConfig(dir);
+  return effectiveConfig(dir, parsed, env);
+}
+
+// Preserve host fields exactly as written, including nulls and untrimmed strings.
+// Defaults and environment overrides belong only in the returned view.
+async function savePatchLocked(dir, patch) {
+  const { raw, parsed } = await readStoredConfig(dir);
+  if (patch.crops) patch.crops = { ...parsed.crops, ...patch.crops };
+  await writeJson(join(dir, "config.json"), { ...raw, ...patch });
+  return effectiveConfig(dir, { ...parsed, ...patch }, process.env);
 }
 
 export async function configure(dir, patch = {}) {
-  if (!Object.keys(patch).length) return readConfig(dir);
-  return withStateLock(dir, async () => {
-    const current = await readConfig(dir);
-    const config = configSchema.parse({
-      ...current, ...patch, crops: { ...current.crops, ...patch.crops },
-    });
-    config.inbox_dir ??= join(dir, "inbox");
-    await writeJson(join(dir, "config.json"), config);
-    return config;
-  });
+  const changes = mutableConfigSchema.parse(patch);
+  if (!Object.keys(changes).length) return readConfig(dir);
+  return withStateLock(dir, () => savePatchLocked(dir, changes));
 }
 
 // Called under the capture commit lock. Avoid undoing a device change made in
@@ -176,5 +192,5 @@ export async function rememberEndpoint(dir, original, current, endpoint) {
   const selection = ["adb_endpoint", "adb_serial", "adb_mdns_service", "adb_hardware_serial", "adb_path"];
   if (!endpoint || endpoint === current.adb_endpoint || !validEndpoint(endpoint)) return;
   if (selection.some(key => original[key] !== current[key])) return;
-  await writeJson(join(dir, "config.json"), { ...current, adb_endpoint: endpoint });
+  await savePatchLocked(dir, { adb_endpoint: endpoint });
 }

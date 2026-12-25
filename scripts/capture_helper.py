@@ -355,18 +355,18 @@ def capture_rustdesk(config, options):
                 print("Window placement changed during restore:", exc, file=sys.stderr)
 
 
+ADB_NOT_FOUND = ("未找到 adb.exe。请安装 Android SDK Platform-Tools，在本机设置环境变量 TABLET_READER_ADB，"
+                 "或直接编辑 ${PLUGIN_DATA}/config.json 中的 adb_path。")
+
+
 def resolve_adb(configured):
-    if configured:
-        path = shutil.which(configured)
-        if path and Path(path).suffix.lower() == ".exe":
-            return path
-        return None
-    candidates = [shutil.which("adb")]
-    if os.environ.get("LOCALAPPDATA"):
-        candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk/platform-tools/adb.exe")
-    candidates.extend([Path("C:/platform-tools/adb.exe"), Path("D:/platform-tools/adb.exe")])
+    candidates = [shutil.which(configured or "adb")]
+    if not configured:
+        if os.environ.get("LOCALAPPDATA"):
+            candidates.append(Path(os.environ["LOCALAPPDATA"]) / "Android/Sdk/platform-tools/adb.exe")
+        candidates.extend([Path("C:/platform-tools/adb.exe"), Path("D:/platform-tools/adb.exe")])
     for path in candidates:
-        if path and Path(path).suffix.lower() == ".exe" and Path(path).is_file():
+        if path and Path(path).name.casefold() == "adb.exe" and Path(path).is_file():
             return str(path)
     return None
 
@@ -417,7 +417,7 @@ def adb_command(adb, args, timeout=10):
             output = stdout.read()
             errors = stderr.read()
     except FileNotFoundError as exc:
-        raise CaptureError("adb_not_found", "请通过 tablet_configure 设置 adb_path。") from exc
+        raise CaptureError("adb_not_found", ADB_NOT_FOUND) from exc
     except (subprocess.TimeoutExpired, OSError) as exc:
         raise CaptureError("adb_unreachable", "ADB 超时或不可用，请检查无线调试端口和 EasyTier 连接。") from exc
     # Some adb versions report a failed connection on stdout and still exit zero.
@@ -625,7 +625,7 @@ def resolve_transport(adb, config, options, deadline, diagnostics):
 def capture_adb(config, options, deadline=None):
     adb = resolve_adb(config.get("adb_path"))
     if not adb:
-        raise CaptureError("adb_not_found", "请安装 Android Platform-Tools 并配置 adb_path。")
+        raise CaptureError("adb_not_found", ADB_NOT_FOUND)
     if deadline is None:
         deadline = time.monotonic() + 24
     diagnostics = {}
@@ -650,11 +650,13 @@ IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".webp"}
 
 def newest_image(folder):
     directory = Path(folder)
-    if not directory.is_dir():
+    if directory.is_symlink() or not directory.is_dir():
+        return None
+    if hasattr(directory, "is_junction") and directory.is_junction():
         return None
     newest = None
     for path in directory.iterdir():
-        if path.suffix.lower() not in IMAGE_SUFFIXES or not path.is_file():
+        if path.suffix.lower() not in IMAGE_SUFFIXES or path.is_symlink() or not path.is_file():
             continue
         try:
             mtime = path.stat().st_mtime
@@ -673,7 +675,9 @@ def capture_inbox(folder):
     try:
         info = newest_image(folder)
         if not info:
-            raise CaptureError("inbox_empty", "请在 inbox_dir 中放入 PNG、JPEG 或 WebP 截图。")
+            raise CaptureError("inbox_empty", "请将 PNG、JPEG 或 WebP 截图放入收件箱，目录和文件均不能是符号链接。"
+                               "如需更改目录，请在本机设置环境变量 TABLET_READER_INBOX_DIR，"
+                               "或直接编辑 ${PLUGIN_DATA}/config.json 中的 inbox_dir。")
         with Image.open(info["source_file"]) as image:
             return ImageOps.exif_transpose(image).convert("RGB"), info
     except (OSError, ValueError, SyntaxError) as exc:

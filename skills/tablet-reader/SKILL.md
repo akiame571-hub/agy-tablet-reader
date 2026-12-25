@@ -25,10 +25,18 @@ description: 仅在需要从平板新抓取手写笔记、公式或作业截图�
 
 先查 `tablet_status` 的窗口、设备和收件箱信息，按错误码处理。
 
+**仅限宿主机用户设置路径。** 模型和 MCP 工具只能查看生效路径。遇到 `python_start_failed`、`adb_not_found` 或 `inbox_empty` 时，请用户自行核对本机的 `${PLUGIN_DATA}/config.json` 或对应环境变量。禁止代用户修改这些路径。配置文件优先，字段缺失或为 `null` 时使用环境变量，更改环境变量后需重启 Antigravity。
+
+- `python_path` 对应 `TABLET_READER_PYTHON`，默认使用 `PATH` 中的 `python`。
+- `adb_path` 对应 `TABLET_READER_ADB`，默认自动查找 `adb.exe`。
+- `inbox_dir` 对应 `TABLET_READER_INBOX_DIR`，默认使用 `${PLUGIN_DATA}/inbox`。目录和截图文件均不能是符号链接。
+
+设备和截图设置可通过面板或 `tablet_configure` 调整。
+
 - `multiple_rustdesk_windows` 或 `adb_multiple_devices` 时请用户确认目标，用 `hwnd` 或 `device_serial` 重试。
 - `adb_mdns_ambiguous` 时展示候选服务名、类型和地址，请用户确认目标。用面板「设置」或 `tablet_configure` 保存 `adb_mdns_service` 和 `adb_endpoint`。若需校验硬件，设置 `adb_hardware_serial`。遇到 `adb_identity_mismatch` 时核对序列号和授权设备。
 - `rustdesk_minimized` 时请用户手动恢复，或经用户同意为本次截图传 `auto_restore_minimized=true`。窗口短暂出现，用户接手后由用户控制。
 - `no_live_source` 或 `no_rustdesk_window` 时请用户打开 RustDesk 平板会话，检查固定窗口和标题筛选。仅打开启动器无法读到平板。
 - `rustdesk_black_frame` 表示 GPU 渲染可能导致黑帧。可请用户检查 RustDesk 硬件加速，或使用无线 ADB。
-- 使用 EasyTier 时，请用户先用 Android Platform-Tools 完成无线调试配对和连接，再用 `tablet_configure` 设置 `adb_path` 和 `adb_endpoint`。仅在需要固定传输时设置 `adb_serial`，设为 `null` 可恢复地址自动发现。若组播无法跨网段到达，核对无线调试主页的连接端口。
+- 使用 EasyTier 时，请用户先用 Android Platform-Tools 完成无线调试配对和连接，再用 `tablet_configure` 设置 `adb_endpoint`。仅在需要固定传输时设置 `adb_serial`，设为 `null` 可恢复地址自动发现。若组播无法跨网段到达，核对无线调试主页的连接端口。
 - 也可请用户将截图放入 `inbox_dir`，明确选择后再用 `source="inbox"`。实时来源失败时禁止自行改读收件箱。

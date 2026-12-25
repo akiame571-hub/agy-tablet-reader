@@ -1,8 +1,11 @@
+import { spawn } from "node:child_process";
 import { join, resolve } from "node:path";
 import { homedir } from "node:os";
 import { describe, expect, it, vi } from "vitest";
 import { captureWithPolicy, runHelper } from "../src/capture-runner.mjs";
-import { configSchema, dataDirectory } from "../src/config.mjs";
+import { dataDirectory, mutableConfigSchema } from "../src/config.mjs";
+
+vi.mock("node:child_process", { spy: true });
 
 const fail = code => ({ ok: false, code });
 const success = source_used => ({ ok: true, source_used, diagnostics: {} });
@@ -98,21 +101,50 @@ describe("live-source policy", () => {
   });
 
   it("reports a helper deadline without leaving the interpreter running", async () => {
-    const config = { inbox_dir: ".", adb_path: "missing-adb-for-timeout-test.exe" };
+    const config = { inbox_dir: ".", adb_path: resolve("tests", "missing", "adb.exe") };
     const result = await runHelper({ action: "status", config }, 1);
     expect(result.code).toBe("capture_timeout");
   });
 
+  it("rejects non-Python executables from either host setting before spawning", async () => {
+    spawn.mockClear().mockImplementation(() => { throw new Error("Unexpected process launch"); });
+    vi.stubEnv("TABLET_READER_PYTHON", resolve("tests", "evil.exe"));
+    try {
+      for (const python_path of [undefined, "cmd.exe", "powershell.exe", "python.bat", "py3.exe",
+        "python3..2.exe", "python.exe.cmd", resolve("tests", "evil.exe"), "invalid\0python.exe"]) {
+        const result = await runHelper({ action: "status", config: { python_path } });
+        expect(result).toMatchObject({ ok: false, code: "python_start_failed" });
+        expect(result.message).toContain("TABLET_READER_PYTHON");
+        expect(result.message).not.toContain("tablet_configure");
+      }
+      expect(spawn).not.toHaveBeenCalled();
+    } finally {
+      spawn.mockReset();
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("accepts only supported Python command names and versioned Windows filenames", async () => {
+    for (const name of ["python", "python3", "py", "python.exe", "PY.EXE", "python312.exe", "Python3.12.exe"]) {
+      const python_path = resolve("tests", "missing", name);
+      spawn.mockClear();
+      const result = await runHelper({ action: "status", config: { python_path } });
+      expect(spawn).toHaveBeenCalledExactlyOnceWith(python_path, expect.any(Array), expect.objectContaining({ shell: false }));
+      expect(result.code).toBe("python_start_failed");
+    }
+  });
+
   it("prioritizes the configured interpreter over the environment and explains startup failures", async () => {
-    const fromEnv = resolve("tests", "missing-env-python.exe");
-    const fromConfig = resolve("tests", "missing-config-python.exe");
-    vi.stubEnv("TABLET_READER_PYTHON", fromEnv);
+    const fromEnv = resolve("tests", "missing-env", "python.exe");
+    const fromConfig = resolve("tests", "missing-config", "python.exe");
+    vi.stubEnv("TABLET_READER_PYTHON", " " + fromEnv + " ");
     try {
       for (const [config, expected] of [[{}, fromEnv], [{ python_path: fromConfig }, fromConfig]]) {
         const result = await runHelper({ action: "status", config });
         expect(result.code).toBe("python_start_failed");
         expect(result.message).toContain(expected);
-        expect(result.message).toContain("tablet_configure");
+        expect(result.message).not.toContain("tablet_configure");
+        expect(result.message).toContain("${PLUGIN_DATA}/config.json");
         expect(result.message).toContain("TABLET_READER_PYTHON");
         expect(result.message).toContain("PATH");
       }
@@ -134,18 +166,18 @@ describe("configuration validation", () => {
       "pad:0", "pad:65536", "host:4\n", "host:20 && whoami", "-x:1", "1.2.3.999:5555", "pad..lan:1",
       "host:80|id", "hello", "user@host:80", "host:32;dir", "pad:80/path",
     ]) {
-      expect(configSchema.safeParse({ adb_endpoint }).success, adb_endpoint).toBe(false);
+      expect(mutableConfigSchema.safeParse({ adb_endpoint }).success, adb_endpoint).toBe(false);
     }
     for (const adb_endpoint of ["pad-1.local:65535", "192.0.2.4:37029"]) {
-      expect(configSchema.safeParse({ adb_endpoint }).success).toBe(true);
+      expect(mutableConfigSchema.safeParse({ adb_endpoint }).success).toBe(true);
     }
   });
 
   it("validates crop ordering and bounds", () => {
     const full = { left: 0, right: 1, top: 0, bottom: 1 };
-    expect(configSchema.safeParse({ crops: { adb: full } }).success).toBe(true);
+    expect(mutableConfigSchema.safeParse({ crops: { adb: full } }).success).toBe(true);
     for (const invalid of [{ top: -1 }, { right: 2 }, { bottom: 0 }, { left: 1 }]) {
-      expect(configSchema.safeParse({ crops: { rustdesk: { ...full, ...invalid } } }).success).toBe(false);
+      expect(mutableConfigSchema.safeParse({ crops: { rustdesk: { ...full, ...invalid } } }).success).toBe(false);
     }
   });
 });

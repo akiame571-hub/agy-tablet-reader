@@ -3,8 +3,8 @@ import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { basename, join, resolve } from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { configure } from "../src/config.mjs";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { configure, readConfig } from "../src/config.mjs";
 import { capturePath, commitCapture, manageSessions, resolveCapturePath } from "../src/sessions.mjs";
 
 const exec = promisify(execFile);
@@ -19,8 +19,25 @@ beforeEach(async () => {
   await mkdir(join(dir, "captures"));
 });
 afterEach(async () => {
+  vi.unstubAllEnvs();
   if (dir) await rm(dir, { recursive: true, force: true, maxRetries: 5 });
 });
+
+function hostPaths(folder) {
+  return {
+    python_path: join(dir, folder, "python.exe"),
+    adb_path: join(dir, folder, "adb.exe"),
+    inbox_dir: join(dir, folder, "images"),
+  };
+}
+
+function setHostEnvironment() {
+  const paths = hostPaths("environment");
+  vi.stubEnv("TABLET_READER_PYTHON", "  " + paths.python_path + " ");
+  vi.stubEnv("TABLET_READER_ADB", " " + paths.adb_path + "  ");
+  vi.stubEnv("TABLET_READER_INBOX_DIR", " " + paths.inbox_dir + " ");
+  return paths;
+}
 
 async function stagedPage() {
   const image_path = capturePath(dir);
@@ -35,6 +52,53 @@ async function stagedPage() {
     },
   };
 }
+
+describe("host-only settings", () => {
+  it.each(["python_path", "adb_path", "inbox_dir"])("rejects direct patches to %s before writing", async key => {
+    const file = join(dir, "config.json");
+    await expect(configure(dir, { [key]: hostPaths("other")[key] })).rejects.toThrow();
+    expect(existsSync(file)).toBe(false);
+    const before = JSON.stringify(hostPaths("local"));
+    await writeFile(file, before);
+    await expect(configure(dir, { [key]: null, enhance_contrast: true })).rejects.toThrow();
+    expect(await readFile(file, "utf8")).toBe(before);
+  });
+
+  it("ignores blank and NUL-containing overrides and applies defaults for null local paths", async () => {
+    await writeFile(join(dir, "config.json"), JSON.stringify({ python_path: null, adb_path: null, inbox_dir: null }));
+    for (const value of [undefined, " \t ", "invalid\0path"]) {
+      const config = await readConfig(dir, {
+        TABLET_READER_PYTHON: value, TABLET_READER_ADB: value, TABLET_READER_INBOX_DIR: value,
+      });
+      expect(config).toMatchObject({ python_path: null, adb_path: null, inbox_dir: join(dir, "inbox") });
+    }
+    const paths = setHostEnvironment();
+    expect(await configure(dir)).toMatchObject(paths);
+  });
+
+  it("preserves local paths over environment settings during safe edits", async () => {
+    setHostEnvironment();
+    const local = hostPaths("local");
+    const stored = { ...local, inbox_dir: " " + local.inbox_dir + " " };
+    const file = join(dir, "config.json");
+    await writeFile(file, JSON.stringify(stored));
+    expect(await configure(dir, { retention_count: 8 })).toMatchObject({ ...local, retention_count: 8 });
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ ...stored, retention_count: 8 });
+  });
+
+  it("returns trimmed environment paths without persisting them on edits or endpoint discovery", async () => {
+    const paths = setHostEnvironment();
+    const original = await configure(dir, device);
+    expect(original).toMatchObject(paths);
+    const file = join(dir, "config.json");
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual(device);
+    const { page, temp } = await stagedPage();
+    await commitCapture(dir, original, page, temp);
+    expect(JSON.parse(await readFile(file, "utf8"))).toEqual({ ...device, adb_endpoint: discovered });
+    expect(await configure(dir)).toMatchObject({ ...paths, adb_endpoint: discovered });
+    expect(await readConfig(dir, {})).toMatchObject({ python_path: null, adb_path: null, inbox_dir: join(dir, "inbox") });
+  });
+});
 
 describe("shared panel state", () => {
   it("merges independent patches and keeps all appends from simultaneous Node processes", async () => {

@@ -3,6 +3,7 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -142,6 +143,37 @@ class RustDeskTests(unittest.TestCase):
 
 
 class AdbTests(unittest.TestCase):
+    def test_only_adb_exe_can_be_configured(self):
+        with (tempfile.TemporaryDirectory(dir=ROOT / "tests") as temp,
+              patch.object(helper.subprocess, "run") as run):
+            folder = Path(temp)
+            adb = folder / "adb.exe"
+            adb.touch()
+            self.assertEqual(helper.resolve_adb(str(adb)), str(adb))
+            self.assertEqual(helper.resolve_adb(str(folder / "ADB.EXE")).casefold(), str(adb).casefold())
+            for name in ["cmd.exe", "fake.exe", "adb.exe.cmd"]:
+                with self.subTest(name=name):
+                    other = folder / name
+                    other.touch()
+                    self.assertIsNone(helper.resolve_adb(str(other)))
+                    with self.assertRaises(helper.CaptureError) as caught:
+                        helper.capture_adb({"adb_path": str(other)}, {})
+                    self.assertEqual(caught.exception.result["code"], "adb_not_found")
+                    self.assertIn("TABLET_READER_ADB", caught.exception.result["message"])
+            run.assert_not_called()
+
+    def test_auto_discovery_skips_a_wrong_executable_from_path(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as temp:
+            fake = Path(temp) / "fake.exe"
+            fake.touch()
+            adb = Path(temp) / "Android" / "Sdk" / "platform-tools" / "adb.exe"
+            adb.parent.mkdir(parents=True)
+            adb.touch()
+            with (patch.object(helper.shutil, "which", return_value=str(fake)),
+                  patch.dict(os.environ, {"LOCALAPPDATA": temp})):
+                self.assertEqual(helper.resolve_adb(None), str(adb))
+                self.assertIsNone(helper.resolve_adb("adb"))
+
     @staticmethod
     def adb_run(*responses):
         replies = iter(responses)
@@ -391,6 +423,54 @@ class PreviewTests(unittest.TestCase):
 
 
 class InboxTests(unittest.TestCase):
+    def create_symlink(self, link, target):
+        try:
+            link.symlink_to(target, target_is_directory=target.is_dir())
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 1314:
+                raise
+            # Windows without Developer Mode may deny symlink creation. Keep the
+            # same readable fixture and simulate only the link attribute.
+            if target.is_dir():
+                shutil.copytree(target, link)
+            else:
+                shutil.copy2(target, link)
+            is_symlink = Path.is_symlink
+            check = patch.object(Path, "is_symlink", lambda path: path == link or is_symlink(path))
+            check.start()
+            self.addCleanup(check.stop)
+
+    def test_inbox_skips_linked_images_even_when_newer(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as temp:
+            inbox = Path(temp) / "inbox"
+            inbox.mkdir()
+            outside = Path(temp) / "outside.png"
+            Image.new("RGB", (30, 40), "red").save(outside)
+            self.create_symlink(inbox / "link.png", outside)
+            self.assertIsNone(helper.newest_image(inbox))
+            with self.assertRaises(helper.CaptureError) as caught:
+                helper.capture_inbox(inbox)
+            self.assertEqual(caught.exception.result["code"], "inbox_empty")
+            page = inbox / "page.png"
+            Image.new("RGB", (10, 20), "white").save(page)
+            older = time.time() - 60
+            os.utime(page, (older, older))
+            image, info = helper.capture_inbox(inbox)
+            self.assertEqual(info["source_file"], str(page))
+            self.assertEqual(image.size, (10, 20))
+
+    def test_inbox_refuses_a_linked_directory(self):
+        with tempfile.TemporaryDirectory(dir=ROOT / "tests") as temp:
+            outside = Path(temp) / "outside"
+            outside.mkdir()
+            Image.new("RGB", (30, 40), "red").save(outside / "page.png")
+            inbox = Path(temp) / "inbox"
+            self.create_symlink(inbox, outside)
+            self.assertIsNone(helper.newest_image(inbox))
+            with self.assertRaises(helper.CaptureError) as caught:
+                helper.capture_inbox(inbox)
+            self.assertEqual(caught.exception.result["code"], "inbox_empty")
+
     def test_newest_image_and_utf8_json_helper(self):
         with tempfile.TemporaryDirectory(dir=ROOT / "tests") as temp:
             folder = Path(temp)

@@ -1,6 +1,6 @@
 import { App, applyDocumentTheme, applyHostStyleVariables, type McpUiHostContext } from "@modelcontextprotocol/ext-apps";
 
-const app = new App({ name: "tablet-reader", version: "1.1.0" }, {}, { autoResize: false });
+const app = new App({ name: "tablet-reader", version: "1.1.1" }, {}, { autoResize: false });
 const byId = <T extends HTMLElement = HTMLElement>(id: string) => document.getElementById(id) as T;
 const input = (id: string) => byId<HTMLInputElement>(id);
 const preferences = byId<HTMLFormElement>("preferences");
@@ -117,7 +117,8 @@ function renderDevices(adb: State["adb"]) {
   const list = byId("devices");
   list.replaceChildren();
   if (!adb.mdns_services.length) {
-    list.textContent = adb.available ? "未发现服务，可手动填写连接地址。" : "请先通过 tablet_configure 设置 adb_path。";
+    list.textContent = adb.available ? "未发现服务，可手动填写连接地址。"
+      : "未找到 adb.exe。请在本机设置环境变量 TABLET_READER_ADB，或直接编辑 ${PLUGIN_DATA}/config.json 中的 adb_path。";
   }
   for (const { name, type, endpoint } of adb.mdns_services) {
     const button = document.createElement("button");
